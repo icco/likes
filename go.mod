@@ -3,12 +3,12 @@ module go.icco.me/likes
 go 1.27.3
 
 require (
-	charm.land/bubbletea/v2 v2.1.1
+	charm.land/bubbletea/v2 v2.1.2
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/go-chi/chi/v5 v5.5.0
 	go.icco.me/anilist v1.2.2
 	go.icco.me/gutil v1.1.0
-	go.icco.me/trakt v1.1.1
+	go.icco.me/trakt v1.1.2
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
 	go.uber.org/zap v1.28.0
 	gorm.io/driver/postgres v1.6.3
