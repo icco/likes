@@ -8,7 +8,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o likes .
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL org.opencontainers.image.source=https://github.com/icco/likes
 LABEL org.opencontainers.image.description="Five-star books, movies, anime, and TV shows as JSON."
