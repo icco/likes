@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/unrolled/secure"
 	"go.icco.me/anilist"
 	"go.icco.me/gutil/etag"
 	"go.icco.me/gutil/logging"
@@ -134,9 +135,13 @@ func configuredSources(env func(string) string, hc *http.Client) []likes.Source 
 	return out
 }
 
+// csp allows nothing because every route returns JSON.
+const csp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 func router(svc *likes.Service, log *zap.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(logging.Middleware(log))
+	r.Use(secure.New(secure.Options{ContentSecurityPolicy: csp}).Handler)
 	r.With(etag.Handler(false)).Get("/", svc.ServeLikes)
 	r.Get("/cron", svc.ServeCron)
 	return otelhttp.NewHandler(r, service,

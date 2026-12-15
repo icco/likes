@@ -111,3 +111,22 @@ func TestRouter(t *testing.T) {
 		t.Errorf("GET /nope = %d, want 404", w.Code)
 	}
 }
+
+// TestContentSecurityPolicy asserts every route sends the locked-down CSP and no HSTS.
+func TestContentSecurityPolicy(t *testing.T) {
+	svc, err := likes.New(t.Context(), dbtest.New(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := router(svc, zap.NewNop())
+	for _, path := range []string{"/", "/nope"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://likes.example.com"+path, nil))
+		if got := rec.Header().Get("Content-Security-Policy"); got != csp {
+			t.Errorf("%s: Content-Security-Policy = %q, want %q", path, got, csp)
+		}
+		if got := rec.Header().Get("Strict-Transport-Security"); got != "" {
+			t.Errorf("%s: Strict-Transport-Security = %q, want empty", path, got)
+		}
+	}
+}
