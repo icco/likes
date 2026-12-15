@@ -6,6 +6,7 @@ require (
 	charm.land/bubbletea/v2 v2.2.0
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/go-chi/chi/v5 v5.5.0
+	github.com/unrolled/secure v1.18.0
 	go.icco.me/anilist v1.2.2
 	go.icco.me/gutil v1.1.2
 	go.icco.me/trakt v1.1.2
