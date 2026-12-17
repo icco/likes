@@ -15,6 +15,10 @@ import (
 // goodreadsBookURL prefixes a book id to make its Goodreads page.
 const goodreadsBookURL = "https://www.goodreads.com/book/show/"
 
+// maxGoodreadsBooks caps the books read from one export, so an upload cannot
+// grow the parsed list without bound.
+const maxGoodreadsBooks = 100_000
+
 // Goodreads lists the books from the last uploaded library export. It has no
 // Fetch because Goodreads retired its feeds and API.
 func Goodreads() likes.Source {
@@ -57,6 +61,9 @@ func GoodreadsExport(r io.Reader) ([]likes.Item, error) {
 		}
 		if field("My Rating") != "5" {
 			continue
+		}
+		if len(items) == maxGoodreadsBooks {
+			return nil, fmt.Errorf("goodreads export has more than %d five-star books", maxGoodreadsBooks)
 		}
 		item := likes.Item{
 			Title:  field("Title"),

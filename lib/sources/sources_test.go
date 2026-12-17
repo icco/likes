@@ -359,6 +359,7 @@ func TestGoodreadsExportErrors(t *testing.T) {
 		"not an export":    "Title,Author\nA Wizard of Earthsea,Ursula K. Le Guin\n",
 		"short row":        goodreadsHeader + "13642,A Wizard of Earthsea\n",
 		"unbalanced quote": goodreadsHeader + `13642,"A Wizard of Earthsea` + "\n",
+		"too many books":   "Title,My Rating\n" + strings.Repeat("A Wizard of Earthsea,5\n", maxGoodreadsBooks+1),
 	}
 	for name, body := range tests {
 		t.Run(name, func(t *testing.T) {
