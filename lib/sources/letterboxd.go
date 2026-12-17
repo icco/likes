@@ -1,4 +1,5 @@
-// Package sources fetches five-star titles from Letterboxd, Trakt, and AniList.
+// Package sources reads five-star titles from Letterboxd, Trakt, AniList, and
+// Goodreads library exports.
 package sources
 
 import (

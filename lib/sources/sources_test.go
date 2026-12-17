@@ -310,3 +310,72 @@ func TestGetBadURL(t *testing.T) {
 		t.Error("get with an unreachable host succeeded, want error")
 	}
 }
+
+const goodreadsHeader = "Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies\n"
+
+const goodreadsExportCSV = goodreadsHeader +
+	`13642,"A Wizard of Earthsea (Earthsea Cycle, #1)",Ursula K.  Le Guin,"Le Guin, Ursula K.",,"=""0553383043""","=""9780553383041""",5.0,4.01,Bantam Books,Paperback,183,2004,1968,2026/07/27,2026/07/01,,,read,"Loved it.
+Twice.",,,2,0
+13651,The Dispossessed,Ursula K. Le Guin,"Le Guin, Ursula K.",,"=""""","=""""",5,4.25,Harper Voyager,Paperback,387,1994,,,2025/01/02,,,read,,,,1,0
+7624,Lord of the Flies,William Golding,"Golding, William",,"=""""","=""""",4.0,3.70,Penguin,Paperback,182,1999,1954,2024/03/09,2024/03/01,,,read,,,,1,0
+18423,The Left Hand of Darkness,Ursula K. Le Guin,"Le Guin, Ursula K.",,"=""""","=""""",4.75,4.14,Ace,Paperback,304,2000,1969,2026/02/11,2026/02/01,,,read,,,,1,0
+22328,Neuromancer,William Gibson,"Gibson, William",,"=""""","=""""",0,3.90,Ace,Paperback,271,2000,1984,,2026/08/14,to-read,to-read (#1),to-read,,,,0,0
+`
+
+// The export writes ratings as decimals since Goodreads added quarter stars
+// in October 2026, and as whole numbers before that.
+func TestGoodreadsExport(t *testing.T) {
+	items, err := GoodreadsExport(strings.NewReader(goodreadsExportCSV))
+	if err != nil {
+		t.Fatalf("GoodreadsExport: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want only the two five-star books: %+v", len(items), items)
+	}
+
+	got := items[0]
+	if got.Title != "A Wizard of Earthsea (Earthsea Cycle, #1)" || got.Source != "goodreads" {
+		t.Errorf("item = %+v", got)
+	}
+	if got.Author != "Ursula K. Le Guin" {
+		t.Errorf("Author = %q, want the doubled space collapsed", got.Author)
+	}
+	if got.Year != 1968 {
+		t.Errorf("Year = %d, want the original publication year", got.Year)
+	}
+	if got.URL != "https://www.goodreads.com/book/show/13642" {
+		t.Errorf("URL = %q", got.URL)
+	}
+	if got.Date == nil || got.Date.Format("2006-01-02") != "2026-07-27" {
+		t.Errorf("Date = %v, want the date read", got.Date)
+	}
+
+	undated := items[1]
+	if undated.Title != "The Dispossessed" || undated.Year != 1994 || undated.Date != nil {
+		t.Errorf("item = %+v, want the edition year and no date", undated)
+	}
+}
+
+func TestGoodreadsExportErrors(t *testing.T) {
+	tests := map[string]string{
+		"empty":            "",
+		"not an export":    "Title,Author\nA Wizard of Earthsea,Ursula K. Le Guin\n",
+		"short row":        goodreadsHeader + "13642,A Wizard of Earthsea\n",
+		"unbalanced quote": goodreadsHeader + `13642,"A Wizard of Earthsea` + "\n",
+		"too many books":   "Title,My Rating\n" + strings.Repeat("A Wizard of Earthsea,5\n", maxGoodreadsBooks+1),
+	}
+	for name, body := range tests {
+		t.Run(name, func(t *testing.T) {
+			if items, err := GoodreadsExport(strings.NewReader(body)); err == nil {
+				t.Errorf("GoodreadsExport = %+v, want error", items)
+			}
+		})
+	}
+}
+
+func TestGoodreads(t *testing.T) {
+	src := Goodreads()
+	if src.Name != "goodreads" || src.Kind != likes.Books || src.Fetch != nil {
+		t.Errorf("source = %+v, want stored goodreads books with no Fetch", src)
+	}
+}

@@ -1,6 +1,6 @@
-// Package main serves five-star books, movies, and TV shows as JSON,
-// refreshed from Letterboxd, Trakt, and AniList by a cron hitting
-// /cron.
+// Package main serves five-star books, movies, and TV shows as JSON. Movies
+// and TV are refreshed from Letterboxd, Trakt, and AniList by a cron hitting
+// /cron, and books come from an uploaded Goodreads library export.
 package main
 
 import (
@@ -69,7 +69,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + getenv("PORT", "8080"),
-		Handler:           router(svc, log.Desugar()),
+		Handler:           router(svc, log.Desugar(), os.Getenv("GOODREADS_IMPORT_TOKEN")),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	shutdownDone := make(chan struct{})
@@ -114,7 +114,7 @@ func getenv(key, fallback string) string {
 
 // configuredSources returns a source for each account set in the environment.
 // Order sets which copy of a duplicate wins: Letterboxd, then Trakt, then
-// AniList, which has no TMDb ids.
+// AniList, which has no TMDb ids. Goodreads is the only source of books.
 func configuredSources(env func(string) string, hc *http.Client) []likes.Source {
 	var out []likes.Source
 	if u := env("LETTERBOXD_USERNAME"); u != "" {
@@ -132,18 +132,26 @@ func configuredSources(env func(string) string, hc *http.Client) []likes.Source 
 		ac := anilist.NewClient()
 		out = append(out, sources.AniList(ac, u, likes.Movies), sources.AniList(ac, u, likes.TV))
 	}
+	if env("GOODREADS_IMPORT_TOKEN") != "" {
+		out = append(out, sources.Goodreads())
+	}
 	return out
 }
 
 // csp allows nothing because every route returns JSON.
 const csp = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-func router(svc *likes.Service, log *zap.Logger) http.Handler {
+// router serves the document and the cron trigger, plus the Goodreads upload
+// when importToken is set.
+func router(svc *likes.Service, log *zap.Logger, importToken string) http.Handler {
 	r := chi.NewRouter()
 	r.Use(logging.Middleware(log))
 	r.Use(secure.New(secure.Options{ContentSecurityPolicy: csp}).Handler)
 	r.With(etag.Handler(false)).Get("/", svc.ServeLikes)
 	r.Get("/cron", svc.ServeCron)
+	if importToken != "" {
+		r.Post("/import/goodreads", svc.ServeImport(sources.Goodreads().Name, importToken, sources.GoodreadsExport))
+	}
 	return otelhttp.NewHandler(r, service,
 		otelhttp.WithFilter(func(req *http.Request) bool {
 			return req.URL.Path != "/metrics" && req.URL.Path != "/healthz"

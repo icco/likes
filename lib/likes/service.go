@@ -2,9 +2,12 @@ package likes
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -89,28 +92,46 @@ func (s *Service) Refresh(ctx context.Context) ([]Result, error) {
 	return results, errors.Join(errs...)
 }
 
-// refreshSource fetches one source and writes it in a single transaction:
-// replacing its rows, or adding to them for an accumulating source. It
-// returns how many rows the source has afterwards.
+// refreshSource fetches one source and saves the result: replacing its rows,
+// or adding to them for an accumulating source. A source that fails, or has
+// no Fetch, keeps its rows. It returns how many rows the source has
+// afterwards.
 func (s *Service) refreshSource(ctx context.Context, src Source) (int, error) {
-	items, fetchErr := src.Fetch(ctx)
+	if src.Fetch == nil {
+		return s.store(ctx, src.Name, nil, false)
+	}
+	items, err := src.Fetch(ctx)
+	if err != nil {
+		count, countErr := s.store(ctx, src.Name, nil, false)
+		return count, errors.Join(err, countErr)
+	}
+	return s.store(ctx, src.Name, items, !src.Accumulate)
+}
+
+// Replace swaps the items stored under source for items and returns how many
+// it has afterwards. It is how a source with no Fetch gets its items.
+func (s *Service) Replace(ctx context.Context, source string, items []Item) (int, error) {
+	return s.store(ctx, source, items, true)
+}
+
+// store writes items under feed in one transaction, first clearing the feed's
+// rows when replace is set, and returns how many rows it has afterwards.
+func (s *Service) store(ctx context.Context, feed string, items []Item, replace bool) (int, error) {
 	var count int64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if fetchErr == nil {
-			if !src.Accumulate {
-				if err := tx.Where("feed = ?", src.Name).Delete(&record{}).Error; err != nil {
-					return fmt.Errorf("clear: %w", err)
-				}
-			}
-			if rows := records(src.Name, items); len(rows) > 0 {
-				if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 100).Error; err != nil {
-					return fmt.Errorf("save: %w", err)
-				}
+		if replace {
+			if err := tx.Where("feed = ?", feed).Delete(&record{}).Error; err != nil {
+				return fmt.Errorf("clear: %w", err)
 			}
 		}
-		return tx.Model(&record{}).Where("feed = ?", src.Name).Count(&count).Error
+		if rows := records(feed, items); len(rows) > 0 {
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(rows, 100).Error; err != nil {
+				return fmt.Errorf("save: %w", err)
+			}
+		}
+		return tx.Model(&record{}).Where("feed = ?", feed).Count(&count).Error
 	})
-	return int(count), errors.Join(fetchErr, err)
+	return int(count), err
 }
 
 // records converts items to rows, dropping repeats of a key so one insert
@@ -139,6 +160,43 @@ func (s *Service) ServeLikes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.JSON(log, w, http.StatusOK, doc)
+}
+
+// maxImportBytes caps an uploaded export. One CSV record can cost many times
+// its size in memory, so the cap stays close to what a real library needs.
+const maxImportBytes = 8 << 20
+
+// ServeImport returns a handler that reads an uploaded export with parse and
+// replaces source's items with the result. A request must send token as a
+// bearer token, and an empty token rejects every request. An upload with no
+// items is refused so a wrong file cannot empty the source.
+func (s *Service) ServeImport(source, token string, parse func(io.Reader) ([]Item, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log := logging.FromContext(r.Context())
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			render.JSON(log, w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		items, err := parse(http.MaxBytesReader(w, r.Body, maxImportBytes))
+		if err == nil && len(items) == 0 {
+			err = errors.New("no five-star items in the upload")
+		}
+		if err != nil {
+			log.Warnw("import rejected", "source", source, zap.Error(err))
+			render.JSON(log, w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		count, err := s.Replace(r.Context(), source, items)
+		if err != nil {
+			log.Errorw("save import", "source", source, zap.Error(err))
+			render.JSON(log, w, http.StatusInternalServerError, map[string]string{"error": "could not save import"})
+			return
+		}
+		log.Infow("import done", "source", source, "count", count)
+		render.JSON(log, w, http.StatusOK, Result{Source: source, Count: count})
+	}
 }
 
 // ServeCron starts a refresh in the background and answers 200 at once.
