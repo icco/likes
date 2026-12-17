@@ -2,9 +2,12 @@ package likes
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -157,6 +160,42 @@ func (s *Service) ServeLikes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render.JSON(log, w, http.StatusOK, doc)
+}
+
+// maxImportBytes caps an uploaded export.
+const maxImportBytes = 32 << 20
+
+// ServeImport returns a handler that reads an uploaded export with parse and
+// replaces source's items with the result. A request must send token as a
+// bearer token, and an empty token rejects every request. An upload with no
+// items is refused so a wrong file cannot empty the source.
+func (s *Service) ServeImport(source, token string, parse func(io.Reader) ([]Item, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		log := logging.FromContext(r.Context())
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if token == "" || !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			render.JSON(log, w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+			return
+		}
+		items, err := parse(http.MaxBytesReader(w, r.Body, maxImportBytes))
+		if err == nil && len(items) == 0 {
+			err = errors.New("no five-star items in the upload")
+		}
+		if err != nil {
+			log.Warnw("import rejected", "source", source, zap.Error(err))
+			render.JSON(log, w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		count, err := s.Replace(r.Context(), source, items)
+		if err != nil {
+			log.Errorw("save import", "source", source, zap.Error(err))
+			render.JSON(log, w, http.StatusInternalServerError, map[string]string{"error": "could not save import"})
+			return
+		}
+		log.Infow("import done", "source", source, "count", count)
+		render.JSON(log, w, http.StatusOK, Result{Source: source, Count: count})
+	}
 }
 
 // ServeCron starts a refresh in the background and answers 200 at once.

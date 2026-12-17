@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -191,6 +192,13 @@ func TestDatabaseErrors(t *testing.T) {
 	if w.Code != http.StatusInternalServerError {
 		t.Errorf("ServeLikes status = %d, want 500", w.Code)
 	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/import/goodreads", strings.NewReader("Heat\n"))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	w = httptest.NewRecorder()
+	svc.ServeImport("goodreads", "s3cret", parseLines)(w, req)
+	if w.Code != http.StatusInternalServerError {
+		t.Errorf("ServeImport status = %d, want 500", w.Code)
+	}
 }
 
 func TestServeLikes(t *testing.T) {
@@ -251,5 +259,79 @@ func TestServeCron(t *testing.T) {
 	cron("busy")
 	if got := logs.FilterMessage("refresh already running").Len(); got != 1 {
 		t.Errorf("busy: logged %d busy messages, want 1", got)
+	}
+}
+
+// parseLines is an import parser that reads one title per line and rejects
+// a body holding "bad".
+func parseLines(r io.Reader) ([]Item, error) {
+	body, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(string(body), "bad") {
+		return nil, errors.New("not an export")
+	}
+	var items []Item
+	for title := range strings.Lines(string(body)) {
+		items = append(items, Item{Title: strings.TrimSpace(title), Source: "goodreads"})
+	}
+	return items, nil
+}
+
+func TestServeImport(t *testing.T) {
+	svc := newService(t, Source{Name: "goodreads", Kind: Books})
+	post := func(h http.HandlerFunc, auth, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/import/goodreads", strings.NewReader(body))
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		w := httptest.NewRecorder()
+		h(w, req)
+		return w
+	}
+	h := svc.ServeImport("goodreads", "s3cret", parseLines)
+
+	w := post(h, "Bearer s3cret", "A Wizard of Earthsea\nThe Dispossessed\n")
+	if w.Code != http.StatusOK {
+		t.Fatalf("upload status = %d, body %s", w.Code, w.Body.String())
+	}
+	var res Result
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatalf("decode %s: %v", w.Body.String(), err)
+	}
+	if want := (Result{Source: "goodreads", Count: 2}); res != want {
+		t.Errorf("result = %+v, want %+v", res, want)
+	}
+
+	rejected := map[string]struct {
+		handler http.HandlerFunc
+		auth    string
+		body    string
+		want    int
+	}{
+		"no token":         {h, "", "Heat\n", http.StatusUnauthorized},
+		"wrong token":      {h, "Bearer nope", "Heat\n", http.StatusUnauthorized},
+		"not bearer":       {h, "s3cret", "Heat\n", http.StatusUnauthorized},
+		"token unset":      {svc.ServeImport("goodreads", "", parseLines), "Bearer ", "Heat\n", http.StatusUnauthorized},
+		"unparseable":      {h, "Bearer s3cret", "bad\n", http.StatusBadRequest},
+		"no five-star row": {h, "Bearer s3cret", "", http.StatusBadRequest},
+		"too large":        {h, "Bearer s3cret", strings.Repeat("a", maxImportBytes+1), http.StatusBadRequest},
+	}
+	for name, tc := range rejected {
+		t.Run(name, func(t *testing.T) {
+			if w := post(tc.handler, tc.auth, tc.body); w.Code != tc.want {
+				t.Errorf("status = %d, want %d, body %s", w.Code, tc.want, w.Body.String())
+			}
+		})
+	}
+
+	doc, err := svc.Document(t.Context())
+	if err != nil {
+		t.Fatalf("Document: %v", err)
+	}
+	if got := titles(doc.Books); !slices.Equal(got, []string{"A Wizard of Earthsea", "The Dispossessed"}) {
+		t.Errorf("books = %v, want the upload kept through every rejected request", got)
 	}
 }
