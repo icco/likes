@@ -162,8 +162,9 @@ func (s *Service) ServeLikes(w http.ResponseWriter, r *http.Request) {
 	render.JSON(log, w, http.StatusOK, doc)
 }
 
-// maxImportBytes caps an uploaded export.
-const maxImportBytes = 32 << 20
+// maxImportBytes caps an uploaded export. One CSV record can cost many times
+// its size in memory, so the cap stays close to what a real library needs.
+const maxImportBytes = 8 << 20
 
 // ServeImport returns a handler that reads an uploaded export with parse and
 // replaces source's items with the result. A request must send token as a

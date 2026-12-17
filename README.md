@@ -46,7 +46,7 @@ curl -fsS -H "Authorization: Bearer $GOODREADS_IMPORT_TOKEN" \
   https://likes.example.com/import/goodreads
 ```
 
-The response is `{"source": "goodreads", "count": 42}`. A file with no five-star books is refused and the stored books are kept.
+The response is `{"source": "goodreads", "count": 42}`. A file with no five-star books is refused and the stored books are kept. Uploads are capped at 8 MiB.
 
 ## Notes
 
