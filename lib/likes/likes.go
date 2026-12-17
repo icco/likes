@@ -71,7 +71,8 @@ type Source struct {
 	// Accumulate keeps titles from earlier runs, for feeds that only show
 	// recent activity.
 	Accumulate bool
-	Fetch      func(context.Context) ([]Item, error)
+	// Fetch is nil for a source whose items arrive through Service.Replace.
+	Fetch func(context.Context) ([]Item, error)
 }
 
 // Document is the JSON the server returns.

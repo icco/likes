@@ -112,6 +112,52 @@ func TestRefreshEmptySource(t *testing.T) {
 	}
 }
 
+func TestReplace(t *testing.T) {
+	feed := &stub{items: []Item{{Title: "Arrival", TMDBID: 1, Source: "letterboxd"}}}
+	svc := newService(t,
+		Source{Name: "goodreads", Kind: Books},
+		feed.source("letterboxd", Movies, true),
+	)
+	if _, err := svc.Refresh(t.Context()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+
+	count, err := svc.Replace(t.Context(), "goodreads", []Item{
+		{Title: "A Wizard of Earthsea", Source: "goodreads"},
+		{Title: "The Dispossessed", Source: "goodreads"},
+	})
+	if err != nil || count != 2 {
+		t.Fatalf("first Replace = %d, %v, want 2", count, err)
+	}
+	count, err = svc.Replace(t.Context(), "goodreads", []Item{
+		{Title: "The Dispossessed", Source: "goodreads"},
+		{Title: "The Left Hand of Darkness", Source: "goodreads"},
+	})
+	if err != nil || count != 2 {
+		t.Fatalf("second Replace = %d, %v, want 2", count, err)
+	}
+
+	results, err := svc.Refresh(t.Context())
+	if err != nil {
+		t.Fatalf("Refresh over a source with no Fetch: %v", err)
+	}
+	want := []Result{{Source: "goodreads", Count: 2}, {Source: "letterboxd", Count: 1}}
+	if !slices.Equal(results, want) {
+		t.Errorf("results = %+v, want %+v", results, want)
+	}
+
+	doc, err := svc.Document(t.Context())
+	if err != nil {
+		t.Fatalf("Document: %v", err)
+	}
+	if got := titles(doc.Books); !slices.Equal(got, []string{"The Dispossessed", "The Left Hand of Darkness"}) {
+		t.Errorf("books = %v, want the second upload only, kept through the refresh", got)
+	}
+	if got := titles(doc.Movies); !slices.Equal(got, []string{"Arrival"}) {
+		t.Errorf("movies = %v, want the other source untouched", got)
+	}
+}
+
 func TestRefreshBusy(t *testing.T) {
 	svc := newService(t)
 	svc.running.Lock()
