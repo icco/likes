@@ -59,7 +59,7 @@ func GoodreadsExport(r io.Reader) ([]likes.Item, error) {
 			}
 			return strings.TrimSpace(row[i])
 		}
-		if field("My Rating") != "5" {
+		if rating, err := strconv.ParseFloat(field("My Rating"), 64); err != nil || rating < 5 {
 			continue
 		}
 		if len(items) == maxGoodreadsBooks {
